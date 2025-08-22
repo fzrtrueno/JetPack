@@ -1,0 +1,350 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2822
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\margl1440\margr1440\vieww17280\viewh13200\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs36 \cf0 package com.example.ventasapp // Reemplaza esto con el nombre de tu paquete\
+\
+import android.os.Bundle\
+import android.widget.Toast\
+import androidx.activity.ComponentActivity\
+import androidx.activity.compose.setContent\
+import androidx.compose.foundation.layout.*\
+import androidx.compose.foundation.lazy.LazyColumn\
+import androidx.compose.foundation.lazy.items\
+import androidx.compose.material.icons.Icons\
+import androidx.compose.material.icons.filled.AccountCircle\
+import androidx.compose.material.icons.filled.Add\
+import androidx.compose.material.icons.filled.Refresh\
+import androidx.compose.material3.*\
+import androidx.compose.runtime.*\
+import androidx.compose.ui.Alignment\
+import androidx.compose.ui.Modifier\
+import androidx.compose.ui.platform.LocalContext\
+import androidx.compose.ui.text.font.FontWeight\
+import androidx.compose.ui.unit.dp\
+import androidx.compose.ui.unit.sp\
+import androidx.compose.ui.window.Dialog\
+import androidx.lifecycle.ViewModel\
+import androidx.lifecycle.viewModelScope\
+import androidx.lifecycle.viewmodel.compose.viewModel\
+import com.example.ventasapp.ui.theme.VentasAppTheme // Aseg\'farate que el nombre del tema sea el correcto\
+import io.ktor.client.*\
+import io.ktor.client.call.*\
+import io.ktor.client.engine.android.*\
+import io.ktor.client.plugins.contentnegotiation.*\
+import io.ktor.client.request.*\
+import io.ktor.client.request.forms.*\
+import io.ktor.http.*\
+import io.ktor.serialization.kotlinx.json.*\
+import kotlinx.coroutines.flow.MutableStateFlow\
+import kotlinx.coroutines.flow.StateFlow\
+import kotlinx.coroutines.flow.asStateFlow\
+import kotlinx.coroutines.launch\
+import kotlinx.serialization.Serializable\
+import kotlinx.serialization.json.Json\
+\
+// --- 1. Modelo de Datos ---\
+@Serializable\
+data class Usuario(\
+    val id_usuario: Int,\
+    val nombre: String,\
+    val email: String\
+)\
+\
+// --- NUEVO: Modelo para la respuesta del servicio de agregar ---\
+@Serializable\
+data class ApiResponse(\
+    val status: String,\
+    val message: String\
+)\
+\
+// --- 2. Estado de la UI ---\
+sealed interface UiState \{\
+    object Loading : UiState\
+    data class Success(val usuarios: List<Usuario>) : UiState\
+    data class Error(val message: String) : UiState\
+\}\
+\
+// --- 3. ViewModel ---\
+class UserViewModel : ViewModel() \{\
+\
+    private val _uiState = MutableStateFlow<UiState>(UiState.Loading)\
+    val uiState: StateFlow<UiState> = _uiState\
+\
+    // --- NUEVO: Estado para controlar la visibilidad del di\'e1logo ---\
+    private val _showDialog = MutableStateFlow(false)\
+    val showDialog: StateFlow<Boolean> = _showDialog.asStateFlow()\
+\
+    private val client = HttpClient(Android) \{\
+        install(ContentNegotiation) \{\
+            json(Json \{\
+                ignoreUnknownKeys = true\
+            \})\
+        \}\
+    \}\
+\
+    private val listServiceUrl = "http://10.0.2.2/servicio_usuarios.php"\
+    // --- NUEVO: URL para el servicio de agregar ---\
+    private val addServiceUrl = "http://10.0.2.2/agregar_usuario.php"\
+\
+    init \{\
+        fetchUsers()\
+    \}\
+\
+    fun fetchUsers() \{\
+        viewModelScope.launch \{\
+            _uiState.value = UiState.Loading\
+            try \{\
+                val users = client.get(listServiceUrl).body<List<Usuario>>()\
+                _uiState.value = UiState.Success(users)\
+            \} catch (e: Exception) \{\
+                _uiState.value = UiState.Error(e.message ?: "Error desconocido")\
+            \}\
+        \}\
+    \}\
+\
+    // --- NUEVO: Funci\'f3n para agregar un usuario ---\
+    fun addUser(nombre: String, email: String, onResult: (Boolean, String) -> Unit) \{\
+        viewModelScope.launch \{\
+            try \{\
+                val response: ApiResponse = client.post(addServiceUrl) \{\
+                    setBody(FormDataContent(Parameters.build \{\
+                        append("nombre", nombre)\
+                        append("email", email)\
+                    \}))\
+                \}.body()\
+\
+                if (response.status == "success") \{\
+                    fetchUsers() // Refresca la lista si el usuario se agreg\'f3 correctamente\
+                    onResult(true, response.message)\
+                \} else \{\
+                    onResult(false, response.message)\
+                \}\
+            \} catch (e: Exception) \{\
+                onResult(false, e.message ?: "Error de conexi\'f3n")\
+            \}\
+        \}\
+    \}\
+\
+    // --- NUEVO: Funciones para mostrar/ocultar el di\'e1logo ---\
+    fun onShowDialog() \{\
+        _showDialog.value = true\
+    \}\
+\
+    fun onDismissDialog() \{\
+        _showDialog.value = false\
+    \}\
+\}\
+\
+// --- 4. Actividad Principal ---\
+class MainActivity : ComponentActivity() \{\
+    override fun onCreate(savedInstanceState: Bundle?) \{\
+        super.onCreate(savedInstanceState)\
+        setContent \{\
+            VentasAppTheme \{\
+                Surface(\
+                    modifier = Modifier.fillMaxSize(),\
+                    color = MaterialTheme.colorScheme.background\
+                ) \{\
+                    UserApp()\
+                \}\
+            \}\
+        \}\
+    \}\
+\}\
+\
+// --- 5. Componentes de la UI (Jetpack Compose) ---\
+\
+@Composable\
+fun UserApp(userViewModel: UserViewModel = viewModel()) \{\
+    val uiState by userViewModel.uiState.collectAsState()\
+    // --- NUEVO: Observar el estado del di\'e1logo ---\
+    val showDialog by userViewModel.showDialog.collectAsState()\
+    val context = LocalContext.current\
+\
+    Scaffold(\
+        topBar = \{\
+            TopAppBar(\
+                title = \{ Text("Lista de Usuarios") \},\
+                actions = \{\
+                    IconButton(onClick = \{ userViewModel.fetchUsers() \}) \{\
+                        Icon(Icons.Default.Refresh, "Refrescar")\
+                    \}\
+                \},\
+                colors = TopAppBarDefaults.topAppBarColors(\
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,\
+                    titleContentColor = MaterialTheme.colorScheme.primary\
+                )\
+            )\
+        \},\
+        // --- NUEVO: Bot\'f3n Flotante de Acci\'f3n (FAB) ---\
+        floatingActionButton = \{\
+            FloatingActionButton(onClick = \{ userViewModel.onShowDialog() \}) \{\
+                Icon(Icons.Default.Add, contentDescription = "Agregar Usuario")\
+            \}\
+        \}\
+    ) \{ paddingValues ->\
+        Box(modifier = Modifier.padding(paddingValues)) \{\
+            when (val state = uiState) \{\
+                is UiState.Loading -> LoadingScreen()\
+                is UiState.Success -> UserList(users = state.usuarios)\
+                is UiState.Error -> ErrorScreen(message = state.message)\
+            \}\
+\
+            // --- NUEVO: L\'f3gica para mostrar el di\'e1logo ---\
+            if (showDialog) \{\
+                AddUserDialog(\
+                    onDismiss = \{ userViewModel.onDismissDialog() \},\
+                    onAddUser = \{ nombre, email ->\
+                        userViewModel.addUser(nombre, email) \{ success, message ->\
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()\
+                            if (success) \{\
+                                userViewModel.onDismissDialog()\
+                            \}\
+                        \}\
+                    \}\
+                )\
+            \}\
+        \}\
+    \}\
+\}\
+\
+// --- NUEVO: Composable para el di\'e1logo de agregar usuario ---\
+@Composable\
+fun AddUserDialog(\
+    onDismiss: () -> Unit,\
+    onAddUser: (String, String) -> Unit\
+) \{\
+    var nombre by remember \{ mutableStateOf("") \}\
+    var email by remember \{ mutableStateOf("") \}\
+\
+    Dialog(onDismissRequest = onDismiss) \{\
+        Card(\
+            modifier = Modifier\
+                .fillMaxWidth()\
+                .padding(16.dp),\
+            shape = MaterialTheme.shapes.large,\
+        ) \{\
+            Column(\
+                modifier = Modifier.padding(16.dp),\
+                horizontalAlignment = Alignment.CenterHorizontally\
+            ) \{\
+                Text("Agregar Nuevo Usuario", style = MaterialTheme.typography.titleLarge)\
+                Spacer(modifier = Modifier.height(16.dp))\
+                OutlinedTextField(\
+                    value = nombre,\
+                    onValueChange = \{ nombre = it \},\
+                    label = \{ Text("Nombre") \},\
+                    modifier = Modifier.fillMaxWidth()\
+                )\
+                Spacer(modifier = Modifier.height(8.dp))\
+                OutlinedTextField(\
+                    value = email,\
+                    onValueChange = \{ email = it \},\
+                    label = \{ Text("Email") \},\
+                    modifier = Modifier.fillMaxWidth()\
+                )\
+                Spacer(modifier = Modifier.height(16.dp))\
+                Row(\
+                    modifier = Modifier.fillMaxWidth(),\
+                    horizontalArrangement = Arrangement.End\
+                ) \{\
+                    TextButton(onClick = onDismiss) \{\
+                        Text("Cancelar")\
+                    \}\
+                    Spacer(modifier = Modifier.width(8.dp))\
+                    Button(onClick = \{\
+                        if (nombre.isNotBlank() && email.isNotBlank()) \{\
+                            onAddUser(nombre, email)\
+                        \}\
+                    \}) \{\
+                        Text("Agregar")\
+                    \}\
+                \}\
+            \}\
+        \}\
+    \}\
+\}\
+\
+\
+@Composable\
+fun UserList(users: List<Usuario>) \{\
+    if (users.isEmpty()) \{\
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) \{\
+            Text("No se encontraron usuarios.")\
+        \}\
+    \} else \{\
+        LazyColumn(\
+            modifier = Modifier.fillMaxSize(),\
+            contentPadding = PaddingValues(16.dp),\
+            verticalArrangement = Arrangement.spacedBy(12.dp)\
+        ) \{\
+            items(users) \{ user ->\
+                UserCard(user = user)\
+            \}\
+        \}\
+    \}\
+\}\
+\
+@Composable\
+fun UserCard(user: Usuario) \{\
+    Card(\
+        modifier = Modifier.fillMaxWidth(),\
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),\
+        colors = CardDefaults.cardColors(\
+            containerColor = MaterialTheme.colorScheme.surfaceVariant\
+        )\
+    ) \{\
+        Row(\
+            modifier = Modifier\
+                .fillMaxWidth()\
+                .padding(16.dp),\
+            verticalAlignment = Alignment.CenterVertically\
+        ) \{\
+            Icon(\
+                Icons.Default.AccountCircle,\
+                "Icono de usuario",\
+                modifier = Modifier.size(48.dp),\
+                tint = MaterialTheme.colorScheme.primary\
+            )\
+            Spacer(modifier = Modifier.width(16.dp))\
+            Column \{\
+                Text(\
+                    text = user.nombre,\
+                    fontWeight = FontWeight.Bold,\
+                    fontSize = 18.sp\
+                )\
+                Spacer(modifier = Modifier.height(4.dp))\
+                Text(\
+                    text = user.email,\
+                    fontSize = 14.sp,\
+                    color = MaterialTheme.colorScheme.onSurfaceVariant\
+                )\
+            \}\
+        \}\
+    \}\
+\}\
+\
+@Composable\
+fun LoadingScreen() \{\
+    Box(\
+        modifier = Modifier.fillMaxSize(),\
+        contentAlignment = Alignment.Center\
+    ) \{\
+        CircularProgressIndicator()\
+    \}\
+\}\
+\
+@Composable\
+fun ErrorScreen(message: String) \{\
+    Box(\
+        modifier = Modifier.fillMaxSize().padding(16.dp),\
+        contentAlignment = Alignment.Center\
+    ) \{\
+        Text(text = "Error al cargar los datos: $message")\
+    \}\
+\}\
+}
